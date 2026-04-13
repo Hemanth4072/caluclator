@@ -3,318 +3,506 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Twisted Calculator</title>
+    <title>Day 4 Calculator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
     <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-    <style>
-      :root {
-        --bg: #e8f6f5;
-        --panel: #f7fbfb;
-        --teal: #73b8b2;
-        --teal-dark: #3d7f79;
-        --text: #1f3030;
-        --muted: #7a8f8e;
-        --gray-btn: #dce7e6;
-        --shadow: 0 10px 30px rgba(61, 127, 121, 0.2);
-      }
-
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        min-height: 100vh;
-        display: grid;
-        place-items: center;
-        font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-        background: radial-gradient(circle at top, #f2fbfa, #d8eded);
-        color: var(--text);
-      }
-
-      .calculator {
-        width: min(92vw, 380px);
-        border-radius: 28px;
-        background: var(--panel);
-        box-shadow: var(--shadow);
-        padding: 18px;
-        transition: box-shadow 220ms ease;
-      }
-
-      .display {
-        min-height: 120px;
-        border-radius: 20px;
-        background: linear-gradient(160deg, #ffffff, #edf6f6);
-        box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.05);
-        padding: 16px;
-        margin-bottom: 16px;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        gap: 8px;
-        overflow: hidden;
-      }
-
-      .expression {
-        font-size: 0.95rem;
-        color: var(--muted);
-        word-break: break-all;
-        text-align: right;
-        min-height: 20px;
-      }
-
-      .result {
-        font-size: clamp(1.8rem, 6vw, 2.4rem);
-        font-weight: 700;
-        text-align: right;
-        word-break: break-all;
-      }
-
-      .grid {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 12px;
-      }
-
-      .btn {
-        border: none;
-        border-radius: 999px;
-        height: 64px;
-        font-size: 1.2rem;
-        font-weight: 600;
-        color: var(--text);
-        background: var(--gray-btn);
-        box-shadow: 0 6px 14px rgba(0, 0, 0, 0.08);
-        cursor: pointer;
-        transition: transform 120ms ease, filter 180ms ease, box-shadow 180ms ease;
-      }
-
-      .btn:hover { filter: brightness(0.98); transform: translateY(-1px); }
-      .btn:active {
-        transform: translateY(1px) scale(0.96);
-        box-shadow: 0 3px 8px rgba(0, 0, 0, 0.08);
-      }
-
-      .calculator:focus-within {
-        box-shadow: 0 14px 34px rgba(61, 127, 121, 0.28);
-      }
-
-      .btn.teal { background: #a9d6d2; }
-      .btn.op { background: var(--teal); color: #fff; }
-      .btn.equal {
-        background: var(--teal-dark);
-        color: #fff;
-        height: 72px;
-        font-size: 1.35rem;
-        box-shadow: 0 12px 22px rgba(61, 127, 121, 0.32);
-      }
-
-      @media (max-width: 360px) {
-        .btn { height: 58px; font-size: 1.05rem; }
-      }
-    </style>
   </head>
-  <body>
+  <body class="min-h-screen bg-slate-100 dark:bg-slate-950 transition-colors duration-300">
     <div id="root"></div>
 
     <script type="text/babel">
-      const { useMemo, useState } = React;
+      const { useEffect, useMemo, useState } = React;
 
-      const operatorMap = {
-        "+": "-",
-        "-": "+",
-        "×": "/",
-        "÷": "*"
+      const STORAGE_KEY = "day4_calculator_history";
+      const MAX_HISTORY = 10;
+
+      const PRECEDENCE = {
+        "+": 1,
+        "-": 1,
+        "*": 2,
+        "/": 2,
+        "^": 3,
+        "u-": 4,
+        "!": 5,
       };
 
-      function transformDigit(digit) {
-        // Number transformation rule: every pressed digit is multiplied by 3
-        // before being added to the expression shown on screen.
-        return String(Number(digit) * 3);
+      const RIGHT_ASSOC = new Set(["^", "u-"]);
+      const FUNCTIONS = new Set(["sin", "cos", "tan", "log", "ln", "sqrt"]);
+
+      const isOperator = (token) => ["+", "-", "*", "/", "^", "!", "u-"].includes(token);
+      const isNumber = (token) => !Number.isNaN(Number(token));
+
+      function tokenize(rawExpression) {
+        const normalized = rawExpression
+          .replace(/×/g, "*")
+          .replace(/÷/g, "/")
+          .replace(/π/g, "pi")
+          .replace(/√/g, "sqrt");
+
+        const tokens = [];
+        let i = 0;
+
+        while (i < normalized.length) {
+          const char = normalized[i];
+
+          if (char === " ") {
+            i += 1;
+            continue;
+          }
+
+          if (/[0-9.]/.test(char)) {
+            let num = char;
+            i += 1;
+            while (i < normalized.length && /[0-9.]/.test(normalized[i])) {
+              num += normalized[i];
+              i += 1;
+            }
+            if ((num.match(/\./g) || []).length > 1) {
+              throw new Error("Invalid decimal number");
+            }
+            tokens.push(num);
+            continue;
+          }
+
+          if (/[a-z]/i.test(char)) {
+            let word = char;
+            i += 1;
+            while (i < normalized.length && /[a-z]/i.test(normalized[i])) {
+              word += normalized[i];
+              i += 1;
+            }
+            tokens.push(word);
+            continue;
+          }
+
+          if (["+", "-", "*", "/", "^", "(", ")", "!"].includes(char)) {
+            tokens.push(char);
+            i += 1;
+            continue;
+          }
+
+          throw new Error("Unsupported character in expression");
+        }
+
+        // Insert implicit multiplication (e.g., 2π, 2(3+4), 3sin(30)).
+        const finalTokens = [];
+        for (let idx = 0; idx < tokens.length; idx += 1) {
+          const token = tokens[idx];
+          const prev = finalTokens[finalTokens.length - 1];
+
+          const prevIsValue = prev && (isNumber(prev) || prev === "pi" || prev === "e" || prev === ")" || prev === "!");
+          const currStartsValue = isNumber(token) || token === "pi" || token === "e" || token === "(" || FUNCTIONS.has(token);
+
+          if (idx > 0 && prevIsValue && currStartsValue) {
+            finalTokens.push("*");
+          }
+
+          finalTokens.push(token);
+        }
+
+        return finalTokens;
       }
 
-      function Button({ label, onClick, variant = "" }) {
+      function toRPN(tokens) {
+        const output = [];
+        const stack = [];
+
+        for (let i = 0; i < tokens.length; i += 1) {
+          const token = tokens[i];
+          const prev = tokens[i - 1];
+
+          if (isNumber(token) || token === "pi" || token === "e") {
+            output.push(token);
+            continue;
+          }
+
+          if (FUNCTIONS.has(token)) {
+            stack.push(token);
+            continue;
+          }
+
+          if (token === "(") {
+            stack.push(token);
+            continue;
+          }
+
+          if (token === ")") {
+            while (stack.length && stack[stack.length - 1] !== "(") {
+              output.push(stack.pop());
+            }
+            if (!stack.length) throw new Error("Mismatched parentheses");
+            stack.pop();
+
+            if (stack.length && FUNCTIONS.has(stack[stack.length - 1])) {
+              output.push(stack.pop());
+            }
+            continue;
+          }
+
+          if (["+", "-", "*", "/", "^", "!"].includes(token)) {
+            let op = token;
+            const isUnaryMinus = token === "-" && (!prev || (isOperator(prev) && prev !== "!") || prev === "(");
+            if (isUnaryMinus) op = "u-";
+
+            while (
+              stack.length &&
+              isOperator(stack[stack.length - 1]) &&
+              ((RIGHT_ASSOC.has(op) && PRECEDENCE[op] < PRECEDENCE[stack[stack.length - 1]]) ||
+                (!RIGHT_ASSOC.has(op) && PRECEDENCE[op] <= PRECEDENCE[stack[stack.length - 1]]))
+            ) {
+              output.push(stack.pop());
+            }
+
+            stack.push(op);
+            continue;
+          }
+
+          throw new Error("Invalid token");
+        }
+
+        while (stack.length) {
+          const top = stack.pop();
+          if (top === "(" || top === ")") throw new Error("Mismatched parentheses");
+          output.push(top);
+        }
+
+        return output;
+      }
+
+      function factorial(n) {
+        if (!Number.isInteger(n) || n < 0) throw new Error("Factorial expects a non-negative integer");
+        if (n > 170) throw new Error("Factorial too large");
+        let result = 1;
+        for (let i = 2; i <= n; i += 1) result *= i;
+        return result;
+      }
+
+      function evaluateRPN(rpn, angleMode) {
+        const stack = [];
+
+        for (const token of rpn) {
+          if (isNumber(token)) {
+            stack.push(Number(token));
+            continue;
+          }
+
+          if (token === "pi") {
+            stack.push(Math.PI);
+            continue;
+          }
+
+          if (token === "e") {
+            stack.push(Math.E);
+            continue;
+          }
+
+          if (token === "u-") {
+            const value = stack.pop();
+            stack.push(-value);
+            continue;
+          }
+
+          if (token === "!") {
+            const value = stack.pop();
+            stack.push(factorial(value));
+            continue;
+          }
+
+          if (["+", "-", "*", "/", "^"].includes(token)) {
+            const b = stack.pop();
+            const a = stack.pop();
+            if (a === undefined || b === undefined) throw new Error("Invalid expression");
+            if (token === "+") stack.push(a + b);
+            if (token === "-") stack.push(a - b);
+            if (token === "*") stack.push(a * b);
+            if (token === "/") {
+              if (b === 0) throw new Error("Division by zero");
+              stack.push(a / b);
+            }
+            if (token === "^") stack.push(a ** b);
+            continue;
+          }
+
+          if (FUNCTIONS.has(token)) {
+            const value = stack.pop();
+            if (value === undefined) throw new Error("Invalid function input");
+            const trigInput = angleMode === "deg" ? (value * Math.PI) / 180 : value;
+
+            if (token === "sin") stack.push(Math.sin(trigInput));
+            if (token === "cos") stack.push(Math.cos(trigInput));
+            if (token === "tan") stack.push(Math.tan(trigInput));
+            if (token === "log") {
+              if (value <= 0) throw new Error("log expects a positive number");
+              stack.push(Math.log10(value));
+            }
+            if (token === "ln") {
+              if (value <= 0) throw new Error("ln expects a positive number");
+              stack.push(Math.log(value));
+            }
+            if (token === "sqrt") {
+              if (value < 0) throw new Error("sqrt expects non-negative number");
+              stack.push(Math.sqrt(value));
+            }
+            continue;
+          }
+
+          throw new Error("Unexpected token while evaluating");
+        }
+
+        if (stack.length !== 1) throw new Error("Invalid expression result");
+        return stack[0];
+      }
+
+      function formatNumber(value) {
+        if (!Number.isFinite(value)) throw new Error("Result is not finite");
+        const rounded = Number(value.toFixed(12));
+        return String(rounded);
+      }
+
+      function Button({ label, onClick, className = "", title = "" }) {
         return (
-          <button className={`btn ${variant}`} onClick={() => onClick(label)}>
+          <button
+            type="button"
+            title={title}
+            onClick={() => onClick(label)}
+            className={`h-12 rounded-2xl font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 hover:scale-[1.02] active:scale-95 shadow transition ${className}`}
+          >
             {label}
           </button>
         );
       }
 
-      function Display({ expression, result }) {
+      function Display({ expression, result, error }) {
         return (
-          <div className="display">
-            <div className="expression">{expression || "0"}</div>
-            <div className="result">{result ?? "0"}</div>
+          <div className="rounded-2xl p-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 min-h-28">
+            <div className="text-right text-sm text-slate-500 dark:text-slate-400 break-all min-h-5">{expression || "0"}</div>
+            <div className="text-right text-3xl font-bold break-all mt-2">{error || result || "0"}</div>
           </div>
         );
       }
 
-      function ButtonGrid({ onPress }) {
-        const rows = [
-          ["AC", "()", "%", "÷"],
-          ["7", "8", "9", "×"],
-          ["4", "5", "6", "-"],
-          ["1", "2", "3", "+"],
-          ["0", ".", "⌫", "="]
-        ];
-
+      function HistoryPanel({ history, onReuse, onClear }) {
         return (
-          <div className="grid">
-            {rows.flat().map((label) => {
-              const variant = label === "="
-                ? "equal"
-                : ["+", "-", "×", "÷"].includes(label)
-                ? "op"
-                : ["AC", "()", "%", "⌫"].includes(label)
-                ? "teal"
-                : "";
-
-              return <Button key={label} label={label} onClick={onPress} variant={variant} />;
-            })}
+          <div className="w-full lg:w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 shadow">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-semibold">History</h2>
+              <button onClick={onClear} className="text-xs px-2 py-1 rounded bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">Clear</button>
+            </div>
+            <div className="space-y-2 max-h-96 overflow-auto">
+              {history.length === 0 ? (
+                <p className="text-sm text-slate-500">No calculations yet.</p>
+              ) : (
+                history.map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => onReuse(item)}
+                    className="w-full text-left p-2 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                  >
+                    <div className="text-xs text-slate-500 dark:text-slate-400 break-all">{item.expression}</div>
+                    <div className="font-semibold break-all">= {item.result}</div>
+                  </button>
+                ))
+              )}
+            </div>
           </div>
         );
       }
 
       function Calculator() {
-        const [displayExpr, setDisplayExpr] = useState("");
-        const [internalExpr, setInternalExpr] = useState("");
-        const [currentInput, setCurrentInput] = useState("");
-        const [previousValue, setPreviousValue] = useState("");
-        const [operator, setOperator] = useState("");
+        const [expression, setExpression] = useState("");
+        const [result, setResult] = useState("0");
+        const [error, setError] = useState("");
+        const [history, setHistory] = useState([]);
+        const [isScientific, setIsScientific] = useState(false);
+        const [angleMode, setAngleMode] = useState("deg");
+        const [theme, setTheme] = useState("light");
 
-        const resultPreview = useMemo(() => {
-          if (!internalExpr || /[+\-*/(]$/.test(internalExpr)) return null;
+        useEffect(() => {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved) {
+            try {
+              const parsed = JSON.parse(saved);
+              if (Array.isArray(parsed)) setHistory(parsed.slice(0, MAX_HISTORY));
+            } catch {
+              // Ignore malformed localStorage values.
+            }
+          }
+        }, []);
+
+        useEffect(() => {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+        }, [history]);
+
+        useEffect(() => {
+          document.documentElement.classList.toggle("dark", theme === "dark");
+        }, [theme]);
+
+        const canEvaluate = useMemo(() => expression.trim().length > 0, [expression]);
+
+        const addHistory = (expr, computed) => {
+          setHistory((prev) => [{ id: Date.now(), expression: expr, result: computed }, ...prev].slice(0, MAX_HISTORY));
+        };
+
+        const append = (value) => {
+          setError("");
+          setExpression((prev) => prev + value);
+        };
+
+        const handleButtonClick = (label) => {
+          if (label === "AC") {
+            setExpression("");
+            setResult("0");
+            setError("");
+            return;
+          }
+          if (label === "⌫") {
+            setExpression((prev) => prev.slice(0, -1));
+            return;
+          }
+          if (label === "=") {
+            handleEvaluate();
+            return;
+          }
+
+          if (["sin", "cos", "tan", "log", "ln", "√"].includes(label)) {
+            append(`${label === "√" ? "√" : label}(`);
+            return;
+          }
+
+          if (label === "x²") {
+            append("^2");
+            return;
+          }
+
+          if (label === "xʸ") {
+            append("^");
+            return;
+          }
+
+          if (label === "π") {
+            append("π");
+            return;
+          }
+
+          if (label === "e") {
+            append("e");
+            return;
+          }
+
+          if (label === "%") {
+            append("*0.01");
+            return;
+          }
+
+          append(label);
+        };
+
+        const handleEvaluate = () => {
+          if (!canEvaluate) return;
           try {
-            return String(Function(`"use strict"; return (${internalExpr})`)());
-          } catch {
-            return null;
-          }
-        }, [internalExpr]);
-
-        const clearAll = () => {
-          setDisplayExpr("");
-          setInternalExpr("");
-          setCurrentInput("");
-          setPreviousValue("");
-          setOperator("");
-        };
-
-        const handleBackspace = () => {
-          if (!displayExpr) return;
-          const nextDisplay = displayExpr.slice(0, -1);
-          const nextInternal = internalExpr.slice(0, -1);
-          setDisplayExpr(nextDisplay);
-          setInternalExpr(nextInternal);
-
-          const match = nextDisplay.match(/(\d*\.?\d+)$/);
-          setCurrentInput(match ? match[0] : "");
-          if (!/[+\-×÷]$/.test(nextDisplay)) setOperator("");
-        };
-
-        const handleOperator = (symbol) => {
-          const internalOp = operatorMap[symbol];
-          // Operator inversion rule: user sees normal symbols,
-          // but we store and evaluate the opposite operator internally.
-          if (!displayExpr && previousValue) {
-            setDisplayExpr(previousValue + symbol);
-            setInternalExpr(previousValue + internalOp);
-            setOperator(symbol);
-            setCurrentInput("");
-            return;
-          }
-
-          if (!displayExpr) return;
-
-          if (/[+\-×÷]$/.test(displayExpr)) {
-            setDisplayExpr(displayExpr.slice(0, -1) + symbol);
-            setInternalExpr(internalExpr.slice(0, -1) + internalOp);
-          } else {
-            setDisplayExpr(displayExpr + symbol);
-            setInternalExpr(internalExpr + internalOp);
-            setPreviousValue(currentInput || previousValue);
-          }
-
-          setOperator(symbol);
-          setCurrentInput("");
-        };
-
-        const handlePercent = () => {
-          const matchDisplay = displayExpr.match(/(\d*\.?\d+)$/);
-          const matchInternal = internalExpr.match(/(\d*\.?\d+)$/);
-          if (!matchDisplay || !matchInternal) return;
-
-          const transformed = String(Number(matchDisplay[1]) / 100);
-          const transformedInternal = String(Number(matchInternal[1]) / 100);
-
-          setDisplayExpr(displayExpr.slice(0, -matchDisplay[1].length) + transformed);
-          setInternalExpr(internalExpr.slice(0, -matchInternal[1].length) + transformedInternal);
-          setCurrentInput(transformed);
-        };
-
-        const handleParens = () => {
-          const opens = (displayExpr.match(/\(/g) || []).length;
-          const closes = (displayExpr.match(/\)/g) || []).length;
-          const canOpen = !displayExpr || /[+\-×÷(]$/.test(displayExpr);
-
-          if (canOpen) {
-            setDisplayExpr(displayExpr + "(");
-            setInternalExpr(internalExpr + "(");
-            setOperator("");
-            return;
-          }
-
-          if (opens > closes && !/[+\-×÷(]$/.test(displayExpr)) {
-            setDisplayExpr(displayExpr + ")");
-            setInternalExpr(internalExpr + ")");
+            const tokens = tokenize(expression);
+            const rpn = toRPN(tokens);
+            const numericResult = evaluateRPN(rpn, angleMode);
+            const formatted = formatNumber(numericResult);
+            setResult(formatted);
+            setError("");
+            addHistory(expression, formatted);
+            setExpression(formatted);
+          } catch (err) {
+            setError(err.message || "Invalid input");
           }
         };
 
-        const evaluate = () => {
-          if (!internalExpr || /[+\-*/(]$/.test(internalExpr)) return;
-          try {
-            const result = String(Function(`"use strict"; return (${internalExpr})`)());
-            setDisplayExpr(result);
-            setInternalExpr(result);
-            setPreviousValue(result);
-            setCurrentInput(result);
-            setOperator("");
-          } catch {
-            setDisplayExpr("Error");
-            setInternalExpr("");
-            setCurrentInput("");
-            setOperator("");
-          }
+        const handleHistoryReuse = (item) => {
+          setExpression(item.result);
+          setResult(item.result);
+          setError("");
         };
 
-        const onPress = (label) => {
-          if (label === "AC") return clearAll();
-          if (label === "⌫") return handleBackspace();
-          if (label === "=") return evaluate();
-          if (label === "%") return handlePercent();
-          if (label === "()") return handleParens();
-          if (["+", "-", "×", "÷"].includes(label)) return handleOperator(label);
+        useEffect(() => {
+          const onKeyDown = (event) => {
+            const { key } = event;
 
-          if (label === ".") {
-            if (currentInput.includes(".")) return;
-            const nextDisplay = displayExpr + (currentInput ? "." : "0.");
-            const nextInternal = internalExpr + (currentInput ? "." : "0.");
-            setDisplayExpr(nextDisplay);
-            setInternalExpr(nextInternal);
-            setCurrentInput((currentInput || "0") + ".");
-            return;
-          }
+            if (/^[0-9]$/.test(key)) return append(key);
+            if (["+", "-", "*", "/", "(", ")", ".", "^", "!"].includes(key)) return append(key);
+            if (key === "Enter" || key === "=") {
+              event.preventDefault();
+              return handleEvaluate();
+            }
+            if (key === "Backspace") return setExpression((prev) => prev.slice(0, -1));
+            if (key.toLowerCase() === "c") return handleButtonClick("AC");
+            if (key.toLowerCase() === "p") return append("π");
+            if (key.toLowerCase() === "s") return append("sin(");
+            if (key.toLowerCase() === "o") return append("cos(");
+            if (key.toLowerCase() === "t") return append("tan(");
+            if (key.toLowerCase() === "l") return append("log(");
+            if (key.toLowerCase() === "n") return append("ln(");
+            if (key.toLowerCase() === "r") return append("√(");
+          };
 
-          if (/^\d$/.test(label)) {
-            const transformed = transformDigit(label);
-            setDisplayExpr(displayExpr + transformed);
-            setInternalExpr(internalExpr + transformed);
-            setCurrentInput(currentInput + transformed);
-          }
-        };
+          window.addEventListener("keydown", onKeyDown);
+          return () => window.removeEventListener("keydown", onKeyDown);
+        }, [expression, angleMode, canEvaluate]);
+
+        const standardButtons = [
+          "AC", "(", ")", "⌫",
+          "7", "8", "9", "÷",
+          "4", "5", "6", "×",
+          "1", "2", "3", "-",
+          "0", ".", "%", "+",
+          "=",
+        ];
+
+        const scientificButtons = ["sin", "cos", "tan", "log", "ln", "√", "x²", "xʸ", "!", "π", "e"];
 
         return (
-          <div className="calculator">
-            <Display expression={displayExpr} result={resultPreview ?? currentInput || "0"} />
-            <ButtonGrid onPress={onPress} />
+          <div className="min-h-screen p-4 flex flex-col items-center justify-center text-slate-900 dark:text-slate-100">
+            <div className="w-full max-w-6xl flex flex-col lg:flex-row gap-4">
+              <div className="flex-1 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 shadow-xl">
+                <div className="flex flex-wrap gap-2 justify-between mb-3">
+                  <button className="px-3 py-1 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300" onClick={() => setIsScientific((prev) => !prev)}>
+                    {isScientific ? "Scientific" : "Standard"} Mode
+                  </button>
+                  <div className="flex gap-2">
+                    <button className="px-3 py-1 rounded-lg bg-slate-200 dark:bg-slate-800" onClick={() => setAngleMode((prev) => (prev === "deg" ? "rad" : "deg"))}>
+                      {angleMode.toUpperCase()}
+                    </button>
+                    <button className="px-3 py-1 rounded-lg bg-slate-200 dark:bg-slate-800" onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}>
+                      {theme === "light" ? "Dark" : "Light"}
+                    </button>
+                  </div>
+                </div>
+
+                <Display expression={expression} result={result} error={error} />
+
+                {isScientific && (
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-3">
+                    {scientificButtons.map((btn) => (
+                      <Button key={btn} label={btn} onClick={handleButtonClick} className="bg-amber-100 dark:bg-amber-900/40" />
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-4 gap-2 mt-3">
+                  {standardButtons.map((btn) => (
+                    <Button
+                      key={btn}
+                      label={btn}
+                      onClick={handleButtonClick}
+                      className={btn === "=" ? "col-span-4 bg-emerald-600 text-white dark:text-white" : ["+", "-", "×", "÷"].includes(btn) ? "bg-sky-100 dark:bg-sky-900/40" : ""}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <HistoryPanel
+                history={history}
+                onReuse={handleHistoryReuse}
+                onClear={() => setHistory([])}
+              />
+            </div>
           </div>
         );
       }
